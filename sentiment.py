@@ -3,8 +3,8 @@ sentiment.py  -  Market sentiment for the Gold Desk dashboard
 
 What it reads (all free and public):
   * Markets that Wall Street watches: VIX, S&P 500, Nasdaq 100, US yields,
-    real yields, breakeven inflation, the 10y-2y curve, the high-yield credit
-    spread, the US dollar and gold (Yahoo Finance and FRED).
+    real yields, breakeven inflation, the 10y-2y curve and the high-yield
+    credit spread (FRED), plus the US dollar index and spot gold (Deriv).
   * CNN Fear & Greed (unofficial feed, optional).
   * Institutional positioning: CFTC Commitments of Traders for COMEX gold.
   * Headlines from Bloomberg, Reuters, WSJ, S&P Global, World Gold Council,
@@ -26,7 +26,8 @@ from urllib.parse import quote
 import pandas as pd
 import plotly.graph_objects as go
 import requests
-import yfinance as yf
+
+import datahub
 
 UA = {"User-Agent": "Mozilla/5.0 (Gold Desk dashboard)"}
 TIMEOUT = 20
@@ -44,31 +45,25 @@ def _get(url, **kwargs):
 
 def fred(series_id):
     """A FRED data series (free, no account needed)."""
-    text = _get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}").text
-    table = pd.read_csv(io.StringIO(text))
-    values = pd.to_numeric(table.iloc[:, 1], errors="coerce")
-    values.index = pd.to_datetime(table.iloc[:, 0])
-    return values.dropna()
+    return datahub.fred(series_id)
 
 
-def yahoo(ticker, period="1y"):
-    data = yf.download(ticker, period=period, interval="1d", progress=False,
-                       auto_adjust=True)
-    if data.empty:
-        raise RuntimeError(f"No data for {ticker}")
-    close = data["Close"]
-    if isinstance(close, pd.DataFrame):
-        close = close.iloc[:, 0]
-    return close.dropna()
+def _market_series(source, ident):
+    """One data series, from FRED or from Deriv."""
+    if source == "fred":
+        return fred(ident)
+    if source == "dxy":
+        return datahub.dollar_index()
+    return datahub.deriv_close(ident)
 
 
 # key, label, source, id, kind, decimals
 GAUGES = [
-    ("vix", "VIX (fear index)", "yahoo", "^VIX", "vix", 2),
-    ("spx", "S&P 500", "yahoo", "^GSPC", "index", 0),
-    ("ndx", "Nasdaq 100", "yahoo", "^NDX", "index", 0),
-    ("dxy", "US dollar index", "yahoo", "DX-Y.NYB", "index", 2),
-    ("gold", "Gold (futures)", "yahoo", "GC=F", "index", 1),
+    ("vix", "VIX (fear index)", "fred", "VIXCLS", "vix", 2),
+    ("spx", "S&P 500", "fred", "SP500", "index", 0),
+    ("ndx", "Nasdaq 100", "fred", "NASDAQ100", "index", 0),
+    ("dxy", "US dollar index", "dxy", "", "index", 2),
+    ("gold", "Gold (spot)", "deriv", "frxXAUUSD", "index", 1),
     ("us10", "US 10-year yield (%)", "fred", "DGS10", "yield", 2),
     ("us2", "US 2-year yield (%)", "fred", "DGS2", "yield", 2),
     ("curve", "10y minus 2y (pts)", "fred", "T10Y2Y", "curve", 2),
@@ -115,9 +110,13 @@ def _read(kind, series, value, change5):
 def market_gauges():
     """Returns (list of gauge dicts, list of error messages)."""
     rows, errors = [], []
+    try:   # one request fills the saved copies for every FRED gauge
+        datahub.fred_many([g[3] for g in GAUGES if g[2] == "fred"])
+    except Exception:
+        pass
     for key, label, source, ident, kind, decimals in GAUGES:
         try:
-            series = yahoo(ident) if source == "yahoo" else fred(ident)
+            series = _market_series(source, ident)
             value = float(series.iloc[-1])
             chg1 = value - float(series.iloc[-2])
             chg5 = value - float(series.iloc[-6]) if len(series) > 5 else 0.0

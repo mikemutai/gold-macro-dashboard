@@ -10,17 +10,16 @@ Used by dashboard.py. Keep it in the same folder.
 
 import pandas as pd
 
-# code: (Yahoo Finance ticker, how the ticker is quoted)
+# code: (Deriv symbol, how the pair is quoted)
 #   "usd_per" = US dollars per 1 unit of the currency (e.g. EURUSD)
 #   "per_usd" = units of the currency per 1 US dollar (e.g. USDJPY)
 CURRENCIES = {
-    "EUR": ("EURUSD=X", "usd_per"),
-    "GBP": ("GBPUSD=X", "usd_per"),
-    "JPY": ("USDJPY=X", "per_usd"),
-    "CHF": ("USDCHF=X", "per_usd"),
-    "AUD": ("AUDUSD=X", "usd_per"),
-    "CAD": ("USDCAD=X", "per_usd"),
-    "KES": ("KES=X", "per_usd"),
+    "EUR": ("frxEURUSD", "usd_per"),
+    "GBP": ("frxGBPUSD", "usd_per"),
+    "JPY": ("frxUSDJPY", "per_usd"),
+    "CHF": ("frxUSDCHF", "per_usd"),
+    "AUD": ("frxAUDUSD", "usd_per"),
+    "CAD": ("frxUSDCAD", "per_usd"),
 }
 
 

@@ -4,7 +4,7 @@ deriv_feed.py  -  Live prices from Deriv's public feed (no login needed)
 Used by dashboard.py. Keep it in the same folder.
 
 It connects, asks for one live price per symbol, then disconnects. The
-dashboard lays that live price over the latest daily bar from Yahoo, so the
+dashboard lays that live price over today's daily bar, so the
 trend, volatility and currency basket all use the live gold price.
 """
 
@@ -17,7 +17,6 @@ import websocket  # from the "websocket-client" package
 URL = "wss://api.derivws.com/trading/v1/options/ws/public"
 
 # Name used in the dashboard : Deriv symbol.
-# (KES is not offered by Deriv, so it stays on Yahoo's delayed data.)
 SYMBOLS = {
     "XAU": "frxXAUUSD",
     "EUR": "frxEURUSD",

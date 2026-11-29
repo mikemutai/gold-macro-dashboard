@@ -2,7 +2,7 @@
 gold_macro_check.py  -  Daily macro check for Gold (XAUUSD)
 
 What it does (every time you run it):
-  1. Downloads recent prices for Gold, the US Dollar index, and 10-year US real yields.
+  1. Downloads recent prices for Gold (Deriv), the US Dollar index (built from Deriv forex pairs), and 10-year US real yields (FRED).
   2. Scores each one: +1 = supportive for gold, 0 = neutral, -1 = headwind for gold.
   3. Checks gold's trend (50 SMA, 9 and 18 EMA), volatility, and your key levels.
   4. Warns you about weekends, US holidays, and the day after Thanksgiving.
@@ -22,21 +22,18 @@ import os
 from datetime import date, timedelta
 
 import pandas as pd
-import requests
-import yfinance as yf
+
+import datahub
 from pandas.tseries.holiday import USFederalHolidayCalendar
 
 # ----------------------------------------------------------------------------
 # SETTINGS  -  edit these whenever you like
 # ----------------------------------------------------------------------------
 
-# Yahoo Finance symbols. GC=F is gold futures. It trades a little above spot
-# XAUUSD, so your levels may be off by a few dollars. That is fine for context.
-GOLD_TICKER = "GC=F"
-DOLLAR_TICKER = "DX-Y.NYB"
-
-# FRED publishes 10-year real yields for free (no account needed).
-REAL_YIELD_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DFII10"
+# Deriv symbol for spot gold. "DXY" means: build the US dollar index from
+# Deriv forex pairs (see datahub.py).
+GOLD_TICKER = "frxXAUUSD"
+DOLLAR_TICKER = "DXY"
 
 # Your key levels. Update these each week.
 # (Starting values come from the World Gold Council Weekly Markets Monitor,
@@ -52,25 +49,15 @@ LOG_FILE = "macro_log.csv"
 # ----------------------------------------------------------------------------
 
 def get_close_prices(ticker):
-    """Download about 1 year of daily closing prices from Yahoo Finance."""
-    data = yf.download(ticker, period="1y", interval="1d",
-                       progress=False, auto_adjust=True)
-    if data.empty:
-        raise RuntimeError(f"No data returned for {ticker}")
-    close = data["Close"]
-    if isinstance(close, pd.DataFrame):  # newer yfinance returns a table
-        close = close.iloc[:, 0]
-    return close.dropna()
+    """Daily closing prices from Deriv (about 400 days). "DXY" = dollar index."""
+    if ticker == "DXY":
+        return datahub.dollar_index()
+    return datahub.deriv_close(ticker)
 
 
 def get_real_yield():
-    """Download the 10-year US real yield history from FRED."""
-    response = requests.get(REAL_YIELD_URL, timeout=20)
-    response.raise_for_status()
-    table = pd.read_csv(io.StringIO(response.text))
-    values = pd.to_numeric(table.iloc[:, 1], errors="coerce")
-    values.index = pd.to_datetime(table.iloc[:, 0])
-    return values.dropna()
+    """The 10-year US real yield history from FRED."""
+    return datahub.fred("DFII10")
 
 
 # ----------------------------------------------------------------------------

@@ -21,10 +21,10 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 import basket
+import datahub
 import deriv_feed
 import gold_macro_check as g
 import livechart
-import pricechart
 import sentiment
 
 try:
@@ -224,15 +224,21 @@ with st.sidebar:
     st.caption("Update weekly. Separate numbers with commas.")
     st.markdown("### Refresh")
     refresh_seconds = st.selectbox(
-        "Yahoo chart and macro update every", [1, 5, 15, 60, 300, 900], index=3,
+        "Price strip and macro update every", [15, 60, 300, 900], index=1,
         format_func=lambda s: f"{s} second(s)" if s < 60 else f"{s // 60} minute(s)")
     with st.expander("About the data"):
         st.markdown(
-            "- **Live chart:** Deriv, updates on every tick.\n"
-            "- **Yahoo chart:** Yahoo Finance, can be about 15 minutes delayed.\n"
-            "- **Dollar index:** Yahoo. **Real yields:** FRED, daily.\n"
-            "- Other tabs update at most every 15 seconds.\n"
+            "- **Live chart, gold, forex:** Deriv feed, live.\n"
+            "- **Dollar index:** built from Deriv forex pairs.\n"
+            "- **Yields, VIX, S&P 500, Nasdaq, credit:** FRED, daily.\n"
+            "- **Fund positioning:** CFTC, weekly.\n"
+            "- **Headlines:** Google News, public headlines.\n"
             "- For context, not for trade execution.")
+
+try:   # optional free FRED API key (Streamlit: Settings > Secrets)
+    os.environ.setdefault("FRED_API_KEY", st.secrets["FRED_API_KEY"])
+except Exception:
+    pass
 
 g.SUPPORT_LEVELS = parse_levels(support_text, g.SUPPORT_LEVELS)
 g.RESISTANCE_LEVELS = parse_levels(resistance_text, g.RESISTANCE_LEVELS)
@@ -242,27 +248,37 @@ g.RESISTANCE_LEVELS = parse_levels(resistance_text, g.RESISTANCE_LEVELS)
 # DATA (cached, so it is only downloaded again after 15 minutes)
 # ----------------------------------------------------------------------------
 
-@st.cache_data(ttl=55, show_spinner="Updating data...")
+@st.cache_data(ttl=300, show_spinner="Updating data...")
 def load_history():
-    """Download Yahoo and FRED history. If one fails, keep going with the rest."""
-    sources = {
-        "gold": lambda: g.get_close_prices(g.GOLD_TICKER),
-        "dollar": lambda: g.get_close_prices(g.DOLLAR_TICKER),
-        "real_yield": g.get_real_yield,
-    }
-    data, errors = {}, []
-    for name, fetch in sources.items():
-        try:
-            data[name] = fetch()
-        except Exception as error:
-            errors.append(f"Could not get {name} data: {error}")
-    fx = {}
-    for code, (ticker, _kind) in basket.CURRENCIES.items():
-        try:
-            fx[code] = g.get_close_prices(ticker)
-        except Exception as error:
-            errors.append(f"Could not get {code} rate: {error}")
-    data["fx"] = fx
+    """
+    Daily history: gold, forex and the dollar index from Deriv (one connection),
+    real yields from FRED. If one source fails, keep going with the rest.
+    """
+    data, errors = {"fx": {}}, []
+    codes = [datahub.GOLD] + [code for code, _kind in basket.CURRENCIES.values()]
+    codes += [c for c in datahub.DXY_WEIGHTS if c not in codes]
+    try:
+        frames, failed = datahub.deriv_candles(codes, 86400, 400)
+    except Exception as error:
+        frames, failed = {}, {c: str(error) for c in codes}
+    closes = {code: frame["close"] for code, frame in frames.items()}
+    if datahub.GOLD in closes:
+        data["gold"] = closes[datahub.GOLD]
+    else:
+        errors.append(f"Could not get gold data: {failed.get(datahub.GOLD, 'no data')}")
+    for ccy, (code, _kind) in basket.CURRENCIES.items():
+        if code in closes:
+            data["fx"][ccy] = closes[code]
+        else:
+            errors.append(f"Could not get {ccy} rate: {failed.get(code, 'no data')}")
+    try:
+        data["dollar"] = datahub.dxy_from_closes(closes)
+    except Exception as error:
+        errors.append(f"Could not build the dollar index: {error}")
+    try:
+        data["real_yield"] = g.get_real_yield()
+    except Exception as error:
+        errors.append(f"Could not get real yield data: {error}")
     return data, errors
 
 
@@ -334,8 +350,8 @@ def show_dashboard():
     if "XAU" in data.get("live", {}):
         st.caption("Gold and currency prices: live from Deriv.")
     else:
-        st.caption("Deriv live feed unavailable (or market closed). "
-                   "Showing Yahoo prices, which can be delayed.")
+        st.caption("Deriv live prices are unavailable (the market may be closed). "
+                   "Showing the last daily close.")
 
     # --- The three signals ----------------------------------------------------
     st.subheader("Signals")
@@ -400,13 +416,6 @@ def show_dashboard():
         st.dataframe(pd.read_csv(g.LOG_FILE).tail(30))
 
 
-PLOT_CONFIG = {
-    "scrollZoom": True, "displaylogo": False,
-    "modeBarButtonsToAdd": ["drawline", "drawopenpath", "drawrect",
-                            "drawcircle", "eraseshape"],
-}
-
-
 def show_basket_summary():
     """Daily basket breadth (the chart itself is XAU BASKET on the Live chart tab)."""
     data, _errors = load_data()
@@ -427,78 +436,6 @@ def show_basket_summary():
 def show_macro():
     show_dashboard()
     show_basket_summary()
-
-
-@st.cache_data(ttl=55, show_spinner="Loading chart data...")
-def load_ohlc(symbol, timeframe):
-    ticker = pricechart.SYMBOLS[symbol][0]
-    interval, period, resample = pricechart.TIMEFRAMES[timeframe]
-    return pricechart.get_ohlc(ticker, interval, period, resample)
-
-
-@st.cache_data(ttl=300)
-def load_previous_day(symbol):
-    ticker = pricechart.SYMBOLS[symbol][0]
-    return pricechart.previous_day_levels(pricechart.get_ohlc(ticker, "1d", "15d"))
-
-
-def show_chart():
-    """Interactive candlestick chart with your Backtesting 2.0 indicators."""
-    col1, col2, col3, col4 = st.columns([2, 1, 1, 1])
-    symbol = col1.selectbox("Symbol", list(pricechart.SYMBOLS), key="chart_symbol")
-    timeframe = col2.selectbox("Timeframe", list(pricechart.TIMEFRAMES),
-                               index=1, key="chart_timeframe")
-    zone_name = col3.selectbox("Time zone", list(pricechart.TIMEZONES),
-                               key="chart_zone")
-    candles = col4.slider("Candles shown", 50, 400, 120, key="chart_candles")
-    shown = st.multiselect("Indicators", list(pricechart.INDICATORS),
-                           default=list(pricechart.INDICATORS), key="chart_indicators")
-    opt1, opt2 = st.columns(2)
-    show_prev = opt1.checkbox("Previous day high / low / equilibrium",
-                              value=True, key="chart_prev_day")
-    show_levels = opt2.checkbox("My support / resistance levels (Gold)",
-                                value=False, key="chart_levels")
-
-    _ticker, deriv_key, scale, decimals = pricechart.SYMBOLS[symbol]
-    try:
-        df = load_ohlc(symbol, timeframe)
-    except Exception as error:
-        st.warning(f"Could not load chart data: {error}")
-        return
-    live, _live_errors = load_live()
-    live_price = live.get(deriv_key)
-    bid, ask = live.get(f"{deriv_key}_bid"), live.get(f"{deriv_key}_ask")
-    bid_ask = (bid, ask) if bid is not None and ask is not None else None
-
-    prev_day = None
-    if show_prev:
-        try:
-            prev_day = load_previous_day(symbol)
-        except Exception:
-            st.caption("Previous day levels are not available right now.")
-    levels = []
-    if show_levels and symbol.startswith("Gold"):
-        levels = ([(x, "support") for x in g.SUPPORT_LEVELS]
-                  + [(x, "resistance") for x in g.RESISTANCE_LEVELS])
-
-    fig = pricechart.make_figure(
-        df, shown, candles, levels, live_price,
-        uirevision=f"{symbol}-{timeframe}-{candles}", prev_day=prev_day,
-        bid_ask=bid_ask, name=pricechart.short_name(symbol), timeframe=timeframe,
-        subtitle=pricechart.SUBTITLES.get(symbol, ""),
-        tz=pricechart.TIMEZONES[zone_name], spread_scale=scale, decimals=decimals,
-        theme=chart_theme)
-    st.plotly_chart(fig, config=PLOT_CONFIG)
-    st.caption("Drag to move, scroll to zoom, double-click to reset. Use the "
-               "toolbar at the top right of the chart to draw lines and boxes. "
-               "Candles come from Yahoo Finance. The SELL / BUY box shows Deriv's "
-               "live bid and ask; it is a price display, not an order button.")
-    if live_price is not None:
-        gap = live_price - float(df["Close"].iloc[-1])
-        st.caption(f"Yahoo last price {df['Close'].iloc[-1]:,.{decimals}f} vs Deriv "
-                   f"live {live_price:,.{decimals}f} (gap {gap:+.{decimals}f}). The "
-                   "orange price tag is Deriv's live price. Small gaps are normal: "
-                   "Yahoo's gold is futures, Deriv's is spot.")
 
 
 def embed_html(html, height):
@@ -630,8 +567,14 @@ def show_sentiment():
 
     # ---------- what Wall Street watches ----------
     st.subheader("What Wall Street is watching")
-    for message in gauge_errors:
-        st.caption(f"Could not read {message}")
+    if gauge_errors:   # one tidy line per reason instead of one per gauge
+        reasons = {}
+        for message in gauge_errors:
+            name, _, reason = message.partition(": ")
+            reasons.setdefault(reason, []).append(name)
+        for reason, names in reasons.items():
+            st.caption("Could not read " + ", ".join(names) + ". " + reason[:140]
+                       + " The page will try again shortly; saved values are used when available.")
     cols = st.columns(4)
     for i, g_ in enumerate(gauges):
         d = g_["decimals"]
@@ -751,7 +694,7 @@ def show_ticker():
         pass
     live = "XAU" in data.get("live", {})
     items.append(f'<span class="t-item"><i class="dot-live{"" if live else " off"}"></i>'
-                 f'<b>{"LIVE · DERIV" if live else "DELAYED · YAHOO"}</b></span>')
+                 f'<b>{"LIVE · DERIV" if live else "LAST CLOSE"}</b></span>')
     st.markdown('<div class="ticker">' + "".join(items) + "</div>", unsafe_allow_html=True)
 
 
@@ -761,12 +704,11 @@ st.markdown(
     '<div class="hero-sub">Live charts · XAU basket · market sentiment · price alerts</div></div>'
     '<div class="hero-right"><span class="hero-live"><i></i>LIVE</span>'
     '<span class="hero-tag">XAUUSD</span></div></div>', unsafe_allow_html=True)
-refresh_fast = st.fragment(run_every=refresh_seconds)
-refresh_slow = st.fragment(run_every=max(refresh_seconds, 15))
+refresh_slow = st.fragment(run_every=refresh_seconds)
 show_ticker_strip = refresh_slow(show_ticker)
 show_ticker_strip()
-tab_live, tab_sent, tab_macro, tab_chart = st.tabs(
-    ["⚡ Live chart", "◈ Market sentiment", "◆ Macro & basket", "▣ Chart (Yahoo)"])
+tab_live, tab_sent, tab_macro = st.tabs(
+    ["⚡ Live chart", "◈ Market sentiment", "◆ Macro & basket"])
 # The live chart updates itself in the browser, so it sits outside the refresh
 # timers (a refresh would reload it and lose your zoom).
 with tab_live:
@@ -775,7 +717,6 @@ with tab_sent:
     show_sentiment()
 with tab_macro:
     refresh_slow(show_macro)()
-with tab_chart:
-    refresh_fast(show_chart)()
+
 st.caption("Context filter only. Not financial advice and not a trade signal. "
            "Your entry rules decide the trade.")

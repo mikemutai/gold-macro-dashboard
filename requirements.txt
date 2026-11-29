@@ -1,7 +1,6 @@
-yfinance
 pandas
 requests
 streamlit
+plotly
 tzdata
 websocket-client
-plotly
