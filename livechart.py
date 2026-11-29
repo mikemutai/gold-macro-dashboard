@@ -70,6 +70,14 @@ _LIVE_TEMPLATE = r"""
   #wrap { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid rgba(124,230,252,.3);
           box-shadow: 0 0 30px rgba(124,230,252,.10), 0 0 60px rgba(252,54,190,.06); }
   #chart { width: 100%; height: 620px; }
+  @media (max-width: 700px) {
+    #chart { height: 430px; }
+    #toolbar, #chips, #alertbar { padding: 8px 10px; gap: 6px 8px; }
+    #tfs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 2px; }
+    #live { margin-left: 0; width: 100%; }
+    button { padding: 6px 11px; } select { max-width: 46vw; }
+    #foot { font-size: 11px; }
+  }
   #quote { position: absolute; top: 10px; left: 10px; z-index: 5; background: rgba(10,15,26,.92); border: 1px solid rgba(124,230,252,.35);
            border-radius: 8px; padding: 6px 12px; font-size: 14px; font-weight: 700; display: none;
            font-family: "JetBrains Mono", ui-monospace, monospace; box-shadow: 0 0 16px rgba(124,230,252,.15); }
@@ -181,7 +189,7 @@ _LIVE_TEMPLATE = r"""
 
   const el = $("chart");
   const chart = LightweightCharts.createChart(el, {
-    width: el.clientWidth, height: 620,
+    autoSize: true,
     layout: {background: {type: "solid", color: THEME.bg}, textColor: THEME.text},
     grid: {vertLines: {color: THEME.grid}, horzLines: {color: THEME.grid}},
     crosshair: {mode: LightweightCharts.CrosshairMode.Normal,
@@ -195,7 +203,6 @@ _LIVE_TEMPLATE = r"""
     wickUpColor: THEME.up, wickDownColor: THEME.down});
   const lines = {};
   IND.forEach(i => { lines[i.id] = chart.addLineSeries({color: i.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}); });
-  new ResizeObserver(() => chart.applyOptions({width: el.clientWidth})).observe(el);
 
   // ---------- data ----------
   let ws = null, candles = [], useTicks = false, priceLines = [], dayRow = null, lastPx = null;
@@ -444,10 +451,26 @@ _LIVE_TEMPLATE = r"""
 """
 
 
-def live_chart_html(symbol="XAUUSD", timeframe="15m", zone="New York", theme="Neon"):
-    """HTML for the live Deriv chart (use with st.iframe or components.html)."""
+_COMPACT_CSS = """
+  #chart { height: 380px; }
+  #chips, #alertbar, #tfs { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  #chips .chip, #alertbar .chip { flex: none; }
+  #foot { display: none; }
+  #toolbar { padding: 7px 9px; }
+  #live { margin-left: 0; width: 100%; }
+  select { max-width: 44vw; }
+"""
+
+
+def live_chart_html(symbol="XAUUSD", timeframe="15m", zone="New York", theme="Neon",
+                    compact=False):
+    """
+    HTML for the live Deriv chart (use with st.iframe or components.html).
+    compact=True gives the shorter phone layout.
+    """
     colours = CHART_THEMES.get(theme, CHART_THEMES["Neon"])
-    return (_LIVE_TEMPLATE.replace("__LIB__", LIGHTWEIGHT_URL)
+    template = _LIVE_TEMPLATE.replace("</style>", _COMPACT_CSS + "</style>", 1) if compact else _LIVE_TEMPLATE
+    return (template.replace("__LIB__", LIGHTWEIGHT_URL)
             .replace("__THEME__", json.dumps(colours))
             .replace("__SYM__", symbol).replace("__TF__", timeframe)
             .replace("__ZONE__", zone))

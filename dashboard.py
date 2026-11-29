@@ -191,6 +191,38 @@ button[data-baseweb="tab"][aria-selected="true"] p { color: #020306 !important; 
 .n-row .n-title { color: var(--text) !important; }
 .n-row .n-meta { color: var(--muted) !important; font-size: .8rem; margin-left: auto; white-space: nowrap; font-family: 'JetBrains Mono', monospace; }
 
+/* ---- phone tiles (mobile page) ---- */
+.m-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 6px 0 14px; }
+.m-tile { background: linear-gradient(150deg, rgba(16,24,40,.9), rgba(7,11,20,.9)); border: 1px solid rgba(124,230,252,.2);
+    border-left: 3px solid var(--cyan); border-radius: 12px; padding: 11px 13px; min-width: 0; }
+.m-tile.big { grid-column: 1 / -1; border-left-color: var(--mag); }
+.m-tile .m-label { color: var(--muted) !important; font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.m-tile .m-value { color: #FFFFFF !important; font-family: 'Orbitron', sans-serif; font-size: 1.28rem; font-weight: 700; margin-top: 3px;
+    text-shadow: 0 0 14px rgba(124,230,252,.45); overflow-wrap: anywhere; }
+.m-tile.big .m-value { font-size: 1.9rem; }
+.m-tile .m-sub { font-size: .8rem; margin-top: 2px; font-family: 'JetBrains Mono', monospace; }
+.m-up { color: #7CE6FC !important; } .m-down { color: #FC36BE !important; } .m-mid { color: #9FB3BD !important; }
+.m-switch { text-align: center; margin: 4px 0 10px; font-size: .85rem; }
+
+/* ---- small screens (any page) ---- */
+@media (max-width: 768px) {
+  .block-container { padding: 3rem .75rem 1.2rem !important; }
+  .hero { padding: 14px 16px; border-radius: 14px; margin-bottom: 10px; }
+  .hero .hero-over { font-size: .58rem; letter-spacing: .2em; }
+  .hero .hero-title { font-size: 1.3rem; letter-spacing: .05em; }
+  .hero .hero-sub { display: none; }
+  .hero .hero-tag { padding: 5px 12px; font-size: .7rem; }
+  .hero .hero-live { font-size: .66rem; letter-spacing: .1em; }
+  .ticker { gap: 6px 16px; padding: 9px 12px; font-size: .8rem; }
+  [data-baseweb="tab-list"] { overflow-x: auto; flex-wrap: nowrap; gap: 5px; }
+  button[data-baseweb="tab"] { padding: 8px 12px; white-space: nowrap; flex: none; }
+  button[data-baseweb="tab"] p { font-size: .68rem; letter-spacing: .06em; }
+  [data-testid="stMetric"] { padding: 11px 13px; }
+  [data-testid="stMetricValue"], [data-testid="stMetricValue"] * { font-size: 1.2rem !important; }
+  h3 { font-size: .88rem !important; letter-spacing: .06em; }
+  .s-card { padding: 12px 14px 12px 16px; } .s-card .s-body { font-size: .9rem; }
+  .n-row { flex-wrap: wrap; gap: 4px 10px; } .n-row .n-meta { margin-left: 26px; white-space: normal; }
+}
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 """
@@ -212,6 +244,11 @@ def parse_levels(text, fallback):
 
 
 with st.sidebar:
+    st.markdown("### Layout")
+    mobile_layout = st.toggle("Mobile layout", value=(st.query_params.get("view", "") == "mobile"),
+                              key="mobile_layout",
+                              help="A compact one-column page for phones. On your phone, open the app "
+                                   "address with ?view=mobile at the end and bookmark it.")
     st.markdown("### Chart colours")
     chart_theme = st.radio("Theme", ["Neon", "Classic"], horizontal=True,
                            key="chart_theme", label_visibility="collapsed",
@@ -664,6 +701,101 @@ def show_sentiment():
         st.caption(f"Could not load Federal Reserve releases: {error}")
 
 
+def macro_total(data):
+    """Sum of the three macro signals (trend, dollar, real yield) or None."""
+    try:
+        return (g.score_trend(data["gold"])[0] + g.score_dollar(data["dollar"])[0]
+                + g.score_real_yield(data["real_yield"])[0])
+    except Exception:
+        return None
+
+
+def tile(label, value, sub="", tone="mid", big=False):
+    return (f'<div class="m-tile{" big" if big else ""}"><div class="m-label">{label}</div>'
+            f'<div class="m-value">{value}</div><div class="m-sub m-{tone}">{sub}</div></div>')
+
+
+def pct_change(series):
+    if series is None or len(series) < 2:
+        return None
+    return (float(series.iloc[-1]) / float(series.iloc[-2]) - 1) * 100
+
+
+def tone_of(change):
+    return "mid" if change is None or change == 0 else "up" if change > 0 else "down"
+
+
+def show_mobile_summary():
+    """Compact tiles for the phone page."""
+    data, _errors = load_data()
+    tiles = []
+    gold = data.get("gold")
+    if gold is not None and len(gold) > 1:
+        ch = pct_change(gold)
+        tiles.append(tile("Gold · XAUUSD", f"{float(gold.iloc[-1]):,.2f}",
+                          f'{"▲" if ch > 0 else "▼" if ch < 0 else "●"} {abs(ch):.2f}% today', tone_of(ch), big=True))
+    total = macro_total(data)
+    if total is not None:
+        tiles.append(tile("Macro bias", bias_label(total).split(" for")[0].title(), f"score {total:+d} of 3",
+                          "up" if total >= 2 else "down" if total <= -2 else "mid"))
+    try:
+        gauges, _gauge_errors = load_gauges()
+        score, mood, _parts = sentiment.risk_mood(gauges)
+        by_key = {x["key"]: x for x in gauges}
+        if score is not None:
+            tiles.append(tile("Risk mood", f"{score:.0f}", mood, "up" if score >= 55 else "down" if score < 45 else "mid"))
+        if "vix" in by_key:
+            tiles.append(tile("VIX", f'{by_key["vix"]["value"]:.1f}', by_key["vix"]["read"],
+                              "down" if by_key["vix"]["value"] >= 20 else "up"))
+    except Exception:
+        pass
+    dollar = data.get("dollar")
+    if dollar is not None and len(dollar) > 1:
+        ch = pct_change(dollar)
+        tiles.append(tile("US dollar index", f"{float(dollar.iloc[-1]):,.2f}", f"{ch:+.2f}%", tone_of(-ch if ch else None)))
+    real = data.get("real_yield")
+    if real is not None and len(real) > 1:
+        ch = float(real.iloc[-1]) - float(real.iloc[-2])
+        tiles.append(tile("10y real yield", f"{float(real.iloc[-1]):.2f}%", f"{ch:+.2f} pt", tone_of(-ch if ch else None)))
+    try:
+        cot, _group = load_cot()
+        pctile = float((cot["net"].tail(52) <= cot["net"].iloc[-1]).mean() * 100)
+        tiles.append(tile("Fund gold longs", f"{pctile:.0f}th pct", f'{cot["tonnes"].iloc[-1]:,.0f} t net long'))
+    except Exception:
+        pass
+    live = "XAU" in data.get("live", {})
+    tiles.append(tile("Feed", "LIVE" if live else "CLOSED", "Deriv" if live else "last close", "up" if live else "mid"))
+    st.markdown('<div class="m-grid">' + "".join(tiles) + "</div>", unsafe_allow_html=True)
+
+
+def show_mobile_chart():
+    st.markdown("### Live chart")
+    embed_html(livechart.live_chart_html("XAUUSD", "15m", "Nairobi", chart_theme, compact=True), 640)
+
+
+def show_mobile_bottom():
+    st.markdown("### Institutions")
+    views = sentiment.load_views("institution_views.csv").head(3)
+    for _, v in views.iterrows():
+        date_text = v["date"].strftime("%d %b") if pd.notna(v["date"]) else ""
+        summary = v["summary"] if len(v["summary"]) < 170 else v["summary"][:167].rsplit(" ", 1)[0] + "..."
+        st.markdown(
+            f'<div class="s-card"><div class="s-head"><span class="s-name">{v["institution"]}{stance_chip(v["stance"])}</span>'
+            f'<span class="s-date">{date_text}</span></div><div class="s-body">{summary}</div></div>',
+            unsafe_allow_html=True)
+    st.markdown("### Headlines")
+    items = []
+    for source in ("Bloomberg", "Reuters"):
+        try:
+            items += load_news(source)[:6]
+        except Exception:
+            pass
+    items.sort(key=lambda x: x["when"].timestamp() if x["when"] else 0, reverse=True)
+    news_rows(items[:8])
+    st.markdown('<div class="m-switch"><a href="?view=desktop" target="_self">Open the full desktop view</a></div>',
+                unsafe_allow_html=True)
+
+
 def show_ticker():
     """Price strip under the banner: gold, dollar, real yield and macro bias."""
     data, _errors = load_data()
@@ -686,12 +818,10 @@ def show_ticker():
     real = data.get("real_yield")
     if real is not None and len(real) > 1:
         item("10Y REAL", f"{float(real.iloc[-1]):.2f}%", float(real.iloc[-1]) - float(real.iloc[-2]), " pt")
-    try:
-        total = (g.score_trend(gold)[0] + g.score_dollar(dollar)[0] + g.score_real_yield(real)[0])
+    total = macro_total(data)
+    if total is not None:
         css = "t-up" if total >= 2 else "t-down" if total <= -2 else "t-mid"
         items.append(f'<span class="t-item"><b>MACRO BIAS</b><span class="{css}">{bias_label(total)}</span></span>')
-    except Exception:
-        pass
     live = "XAU" in data.get("live", {})
     items.append(f'<span class="t-item"><i class="dot-live{"" if live else " off"}"></i>'
                  f'<b>{"LIVE · DERIV" if live else "LAST CLOSE"}</b></span>')
@@ -707,16 +837,26 @@ st.markdown(
 refresh_slow = st.fragment(run_every=refresh_seconds)
 show_ticker_strip = refresh_slow(show_ticker)
 show_ticker_strip()
-tab_live, tab_sent, tab_macro = st.tabs(
-    ["⚡ Live chart", "◈ Market sentiment", "◆ Macro & basket"])
-# The live chart updates itself in the browser, so it sits outside the refresh
-# timers (a refresh would reload it and lose your zoom).
-with tab_live:
-    show_live_chart()
-with tab_sent:
-    show_sentiment()
-with tab_macro:
-    refresh_slow(show_macro)()
+if mobile_layout:
+    # One-column phone page. The chart sits outside the refresh timer so it keeps your zoom.
+    refresh_slow(show_mobile_summary)()
+    show_mobile_chart()
+    show_mobile_bottom()
+else:
+    tab_live, tab_sent, tab_macro = st.tabs(
+        ["⚡ Live chart", "◈ Market sentiment", "◆ Macro & basket"])
+    # The live chart updates itself in the browser, so it sits outside the refresh
+    # timers (a refresh would reload it and lose your zoom).
+    with tab_live:
+        show_live_chart()
+    with tab_sent:
+        show_sentiment()
+    with tab_macro:
+        refresh_slow(show_macro)()
+    st.markdown('<div class="m-switch">On your phone? Open this app with <b>?view=mobile</b> at the end of the '
+                'address, or <a href="?view=mobile" target="_self">switch to the mobile layout</a>.</div>',
+                unsafe_allow_html=True)
 
 st.caption("Context filter only. Not financial advice and not a trade signal. "
-           "Your entry rules decide the trade.")
+           "Your entry rules decide the trade. This product uses the FRED® API but is not "
+           "endorsed or certified by the Federal Reserve Bank of St. Louis.")
