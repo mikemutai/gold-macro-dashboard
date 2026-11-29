@@ -259,12 +259,11 @@ with st.sidebar:
     resistance_text = st.text_input(
         "Resistance", ", ".join(str(x) for x in g.RESISTANCE_LEVELS))
     st.caption("Update weekly. Separate numbers with commas.")
-    st.markdown("### Refresh")
-    refresh_seconds = st.selectbox(
-        "Price strip and macro update every", [15, 60, 300, 900], index=1,
-        format_func=lambda s: f"{s} second(s)" if s < 60 else f"{s // 60} minute(s)")
-    with st.expander("About the data"):
+    with st.expander("About the data and updates"):
         st.markdown(
+            "- **Everything updates by itself** while the page is open: the live chart on every "
+            "tick, the price strip and macro every few seconds, sentiment every few minutes. "
+            "It slows down when the market is closed.\n"
             "- **Live chart, gold, forex:** Deriv feed, live.\n"
             "- **Dollar index:** built from Deriv forex pairs.\n"
             "- **Yields, VIX, S&P 500, Nasdaq, credit:** FRED, daily.\n"
@@ -319,7 +318,7 @@ def load_history():
     return data, errors
 
 
-@st.cache_data(ttl=1)
+@st.cache_data(ttl=3)
 def load_live():
     """Latest live prices from Deriv (shared by both tabs)."""
     try:
@@ -488,7 +487,7 @@ def show_live_chart():
     embed_html(livechart.live_chart_html("XAUUSD", "15m", "New York", chart_theme), 930)
 
 
-@st.cache_data(ttl=600, show_spinner="Reading the markets...")
+@st.cache_data(ttl=240, show_spinner="Reading the markets...")
 def load_gauges():
     return sentiment.market_gauges()
 
@@ -503,7 +502,7 @@ def load_cot():
     return sentiment.cot_gold()
 
 
-@st.cache_data(ttl=900, show_spinner="Reading headlines...")
+@st.cache_data(ttl=240, show_spinner="Reading headlines...")
 def load_news(source):
     if source == "Government & central banks":
         return sentiment.headlines(sentiment.GOVERNMENT_QUERY)
@@ -515,7 +514,7 @@ def load_fed():
     return sentiment.fed_releases()
 
 
-@st.cache_data(ttl=900, show_spinner="Reading headlines...")
+@st.cache_data(ttl=240, show_spinner="Reading headlines...")
 def load_all_news():
     """All sources together, for the overall headline mood."""
     everything, failed = [], []
@@ -796,6 +795,26 @@ def show_mobile_bottom():
                 unsafe_allow_html=True)
 
 
+def market_is_open(now=None):
+    """Gold and forex trade from Sunday evening to Friday evening (UTC)."""
+    now = now or datetime.now(timezone.utc)
+    weekday = now.weekday()          # Monday = 0
+    if weekday == 5:
+        return False
+    if weekday == 4 and now.hour >= 22:
+        return False
+    if weekday == 6 and now.hour < 22:
+        return False
+    return True
+
+
+# How often each part refreshes itself. Quick while the market is open, slow when closed.
+_OPEN = market_is_open()
+REFRESH_PRICES = 10 if _OPEN else 120      # price strip
+REFRESH_MACRO = 30 if _OPEN else 300       # macro, mobile tiles
+REFRESH_SENTIMENT = 300                    # sentiment tab (data has its own cache times)
+
+
 def show_ticker():
     """Price strip under the banner: gold, dollar, real yield and macro bias."""
     data, _errors = load_data()
@@ -824,7 +843,8 @@ def show_ticker():
         items.append(f'<span class="t-item"><b>MACRO BIAS</b><span class="{css}">{bias_label(total)}</span></span>')
     live = "XAU" in data.get("live", {})
     items.append(f'<span class="t-item"><i class="dot-live{"" if live else " off"}"></i>'
-                 f'<b>{"LIVE · DERIV" if live else "LAST CLOSE"}</b></span>')
+                 f'<b>{"LIVE · DERIV" if live else "MARKET CLOSED"}</b></span>')
+    items.append(f'<span class="t-item"><b>AUTO-UPDATED</b>{datetime.now(LOCAL_TZ).strftime("%H:%M:%S")}</span>')
     st.markdown('<div class="ticker">' + "".join(items) + "</div>", unsafe_allow_html=True)
 
 
@@ -834,12 +854,13 @@ st.markdown(
     '<div class="hero-sub">Live charts · XAU basket · market sentiment · price alerts</div></div>'
     '<div class="hero-right"><span class="hero-live"><i></i>LIVE</span>'
     '<span class="hero-tag">XAUUSD</span></div></div>', unsafe_allow_html=True)
-refresh_slow = st.fragment(run_every=refresh_seconds)
-show_ticker_strip = refresh_slow(show_ticker)
-show_ticker_strip()
+auto_prices = st.fragment(run_every=REFRESH_PRICES)
+auto_macro = st.fragment(run_every=REFRESH_MACRO)
+auto_sentiment = st.fragment(run_every=REFRESH_SENTIMENT)
+auto_prices(show_ticker)()
 if mobile_layout:
     # One-column phone page. The chart sits outside the refresh timer so it keeps your zoom.
-    refresh_slow(show_mobile_summary)()
+    auto_macro(show_mobile_summary)()
     show_mobile_chart()
     show_mobile_bottom()
 else:
@@ -850,9 +871,9 @@ else:
     with tab_live:
         show_live_chart()
     with tab_sent:
-        show_sentiment()
+        auto_sentiment(show_sentiment)()
     with tab_macro:
-        refresh_slow(show_macro)()
+        auto_macro(show_macro)()
     st.markdown('<div class="m-switch">On your phone? Open this app with <b>?view=mobile</b> at the end of the '
                 'address, or <a href="?view=mobile" target="_self">switch to the mobile layout</a>.</div>',
                 unsafe_allow_html=True)
