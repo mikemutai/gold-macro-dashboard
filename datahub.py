@@ -82,6 +82,26 @@ def deriv_candles(codes, granularity=86400, count=400, timeout=12):
     return frames, errors
 
 
+def deriv_symbols(timeout=12):
+    """Every symbol Deriv's public feed offers (name, code, market)."""
+    ws = websocket.create_connection(DERIV_URL, timeout=timeout)
+    try:
+        ws.send(json.dumps({"active_symbols": "brief"}))
+        while True:
+            reply = json.loads(ws.recv())
+            if "error" in reply:
+                raise RuntimeError(str(reply["error"].get("message", reply["error"])))
+            if isinstance(reply.get("active_symbols"), list):
+                return [{"code": r.get("underlying_symbol") or r.get("symbol"),
+                         "name": r.get("underlying_symbol_name") or r.get("display_name"),
+                         "market": r.get("market")} for r in reply["active_symbols"]]
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+
 def deriv_close(code, granularity=86400, count=400):
     """Closing prices for one Deriv symbol."""
     frames, errors = deriv_candles([code], granularity, count)

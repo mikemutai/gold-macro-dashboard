@@ -59,6 +59,7 @@ _LIVE_TEMPLATE = r"""
   #dot { width: 10px; height: 10px; border-radius: 50%; background: #4B5A66; display: inline-block; flex: none; }
   #dot.on { background: var(--cyan); animation: pulse 1.8s infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(124,230,252,.65); } 70% { box-shadow: 0 0 0 8px rgba(124,230,252,0); } 100% { box-shadow: 0 0 0 0 rgba(124,230,252,0); } }
+  #tickinfo { font-family: "JetBrains Mono", ui-monospace, monospace; color: var(--cyan); font-size: 12px; }
   #dot.err { background: var(--mag); box-shadow: 0 0 0 3px rgba(252,54,190,.25); }
   .chip { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--text);
           padding: 5px 12px; border: 1px solid var(--edge); border-radius: 999px; background: #050912; cursor: pointer; user-select: none; }
@@ -91,7 +92,7 @@ _LIVE_TEMPLATE = r"""
   #foot a { color: var(--cyan); }
 </style>
 <div id="toolbar"><select id="sym"></select><div id="tfs"></div><select id="zone"></select>
-  <span id="live"><i id="dot"></i><span id="status"></span></span></div>
+  <span id="live"><i id="dot"></i><span id="status"></span><span id="tickinfo"></span></span></div>
 <div id="chips"><span class="lbl">Indicators</span></div>
 <div id="alertbar"><span class="lbl">Alerts</span>
   <input id="alertprice" type="number" step="any" placeholder="price">
@@ -207,6 +208,7 @@ _LIVE_TEMPLATE = r"""
   // ---------- data ----------
   let ws = null, candles = [], useTicks = false, priceLines = [], dayRow = null, lastPx = null;
   let bars = {}, baseVals = null, tickLast = {}, tickBase = null, queue = [], awaiting = null, gotData = false, lastReply = "";
+  let lastTickAt = 0, lastInfoAt = 0, reopenTimer = null, symbolsLoaded = false;
 
   function isBasket() { return !!SYMBOLS[curSym].basket; }
   function drawIndicators(full) {
@@ -235,10 +237,15 @@ _LIVE_TEMPLATE = r"""
   }
   function toBar(c) { return {time: +(c.epoch !== undefined ? c.epoch : c.open_time), open: +c.open, high: +c.high, low: +c.low, close: +c.close}; }
   function onTickAggregate(tick) {
-    const step = TFS[curTf], t = Math.floor(tick.epoch / step) * step, p = +tick.quote;
-    const last = candles[candles.length - 1];
-    if (last && last.time === t) pushBar({time: t, open: last.open, high: Math.max(last.high, p), low: Math.min(last.low, p), close: p});
-    else pushBar({time: t, open: p, high: p, low: p, close: p});
+    // Follow the candle grid Deriv itself uses: stay in the newest candle until a full
+    // timeframe has passed, then open the next one on the same grid.
+    const step = TFS[curTf], p = +tick.quote, last = candles[candles.length - 1];
+    if (!last) { pushBar({time: Math.floor(tick.epoch / step) * step, open: p, high: p, low: p, close: p}); return; }
+    if (tick.epoch < last.time) return;                       // an old tick: ignore
+    if (tick.epoch >= last.time + step) {
+      const t = last.time + Math.floor((tick.epoch - last.time) / step) * step;
+      pushBar({time: t, open: p, high: p, low: p, close: p});
+    } else pushBar({time: last.time, open: last.open, high: Math.max(last.high, p), low: Math.min(last.low, p), close: p});
   }
   function fmtPrice(v) { const d = SYMBOLS[curSym].dec; return Number(v).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d}); }
 
@@ -366,12 +373,32 @@ _LIVE_TEMPLATE = r"""
     if (isBasket()) {
       const list = buildBasketHistory(); setHistory(list);
       setStatus(list.length ? "Live from Deriv (XAU basket)" : "No basket candles returned", list.length > 0);
+      tickLast = {};
+      [GOLD].concat(BASKET.filter(b => b.code).map(b => b.code)).forEach(c => send({ticks: c, subscribe: 1}));
     } else send({ticks: SYMBOLS[curSym].code, subscribe: 1});
   }
   function startTickFallback(why) {
     queue = []; awaiting = null; useTicks = true; candles = []; tickLast = {}; tickBase = null;
     setStatus("Candle history unavailable (" + why + "). Building candles from live ticks.", true);
     (isBasket() ? [GOLD].concat(BASKET.filter(b => b.code).map(b => b.code)) : [SYMBOLS[curSym].code]).forEach(c => send({ticks: c, subscribe: 1}));
+  }
+  const WANT_INDICES = [["US 500", "us 500"], ["US Tech 100", "us tech 100"], ["Wall Street 30", "wall street 30"]];
+  function onSymbols(m) {
+    // add the US stock indices to the symbol list if Deriv offers them
+    symbolsLoaded = true;
+    (m.active_symbols || []).forEach(sym => {
+      const name = String(sym.underlying_symbol_name || sym.display_name || "").toLowerCase();
+      const code = sym.underlying_symbol || sym.symbol;
+      WANT_INDICES.forEach(w => {
+        if (code && (name === w[1] || name.indexOf(w[1] + " ") === 0) && !SYMBOLS[w[0]]) {
+          SYMBOLS[w[0]] = {code: code, dec: 2, scale: 100};
+          const o = document.createElement("option"); o.value = w[0]; o.textContent = w[0]; selSym.appendChild(o);
+        }
+      });
+    });
+    if (SYMBOLS[curSym] === undefined) curSym = "XAUUSD";
+    selSym.value = curSym;
+    runQueue();
   }
   function onCandles(m) {
     const item = awaiting; if (!item) return;
@@ -387,27 +414,48 @@ _LIVE_TEMPLATE = r"""
     if (awaiting) {
       const item = awaiting;
       if (closed && item.req.subscribe && !item.retried) { item.retried = true; delete item.req.subscribe; send(item.req); return; }   // closed market: ask for history only
-      if (item.kind === "daily") { runQueue(); return; }
-      if (closed) { queue = []; awaiting = null; setStatus("Market closed. " + msg, "err"); return; }
+      if (item.kind === "daily" || item.kind === "symbols") { runQueue(); return; }
+      if (closed) { queue = []; awaiting = null; setStatus("Market closed. " + msg + " Checking again every minute.", "err"); scheduleReopen(); return; }
       startTickFallback(m.error.code || msg); return;
     }
-    if (closed) setStatus("Market closed. " + (candles.length ? "Showing the last available candles. " : "") + msg, false);
+    if (closed) { setStatus("Market closed. " + (candles.length ? "Showing the last available candles. " : "") + msg + " Checking again every minute.", false); scheduleReopen(); }
     else setStatus("Error: " + msg, "err");
   }
+  function scheduleReopen() { if (!reopenTimer) reopenTimer = setTimeout(() => { reopenTimer = null; restart(); }, 60000); }
+  function noteTick() {
+    lastTickAt = Date.now();
+    if (lastTickAt - lastInfoAt > 900) {
+      lastInfoAt = lastTickAt;
+      $("tickinfo").textContent = " \u00b7 last tick " + new Date().toLocaleTimeString("en-GB", {timeZone: ZONES[curZone]});
+    }
+  }
+  function basketTickLive(tick) {
+    // normal basket mode: move the newest basket candle with every tick of gold or a currency pair
+    const name = tick.symbol === GOLD ? "XAU" : (BASKET.find(b => b.code === tick.symbol) || {}).name;
+    if (!name || !baseVals) return;
+    tickLast[name] = +tick.quote;
+    if (tickLast.XAU === undefined || !BASKET.every(b => b.code === null || tickLast[b.name] !== undefined)) return;
+    let idx = 0;
+    BASKET.forEach(b => { idx += conv(tickLast.XAU, b.code === null ? null : tickLast[b.name], b.kind) / baseVals[b.name] * 100; });
+    idx /= BASKET.length;
+    onTickAggregate({epoch: tick.epoch, quote: idx}); checkAlerts(idx);
+  }
   function onTick(tick) {
-    if (isBasket()) { if (useTicks) basketTick(tick); return; }
+    noteTick();
+    if (isBasket()) { if (useTicks) basketTick(tick); else basketTickLive(tick); return; }
     if (tick.bid !== undefined && tick.ask !== undefined) {
       const q = $("quote"), s = SYMBOLS[curSym];
       q.style.display = "block";
       q.innerHTML = '<span class="sell">SELL ' + fmtPrice(tick.bid) + '</span><span class="spread">' +
         ((tick.ask - tick.bid) * s.scale).toFixed(1) + '</span><span class="buy">BUY ' + fmtPrice(tick.ask) + '</span>';
     }
-    if (useTicks) onTickAggregate(tick);
+    onTickAggregate(tick);          // every tick moves the live candle, even if Deriv sends no candle updates
     checkAlerts(+tick.quote);
   }
   function handle(m) {
     lastReply = (m.msg_type || (m.error ? "error" : "?"));
     if (m.error) return onError(m);
+    if (Array.isArray(m.active_symbols)) return onSymbols(m);
     if (Array.isArray(m.candles)) return onCandles(m);
     if (m.msg_type === "ohlc" && m.ohlc) { if (isBasket()) basketOnOhlc(m.ohlc.symbol, m.ohlc); else pushBar(toBar(m.ohlc)); }
     else if (m.msg_type === "tick" && m.tick) onTick(m.tick);
@@ -417,6 +465,7 @@ _LIVE_TEMPLATE = r"""
     ws = new WebSocket(WS_URL);
     ws.onopen = () => {
       const g = TFS[curTf]; queue = []; awaiting = null; gotData = false;
+      if (!symbolsLoaded) queue.push({kind: "symbols", req: {active_symbols: "brief"}});
       if (isBasket()) {
         bars = {}; baseVals = null;
         queue.push({kind: "basket", name: "XAU", req: candlesReq(GOLD, g, 600, true)});
@@ -433,7 +482,17 @@ _LIVE_TEMPLATE = r"""
     ws.onerror = () => setStatus("Connection error", "err");
     ws.onclose = () => { setStatus("Disconnected. Reconnecting...", false); setTimeout(connect, 2000); };
   }
+  function checkWatchdog(now) {
+    // ticks were flowing but have stopped for 90 s while the market is open: reconnect
+    if (lastTickAt && now - lastTickAt > 90000) {
+      lastTickAt = 0; setStatus("No ticks for 90 seconds. Reconnecting...", "err"); restart(); return true;
+    }
+    return false;
+  }
+  setInterval(() => checkWatchdog(Date.now()), 15000);
   function restart() {
+    if (reopenTimer) { clearTimeout(reopenTimer); reopenTimer = null; }
+    lastTickAt = 0; $("tickinfo").textContent = "";
     useTicks = false; candles = []; dayRow = null; lastPx = null; bars = {}; baseVals = null; queue = []; awaiting = null;
     candleSeries.setData([]); IND.forEach(i => lines[i.id].setData([])); clearLevels(); drawAlerts();
     $("quote").style.display = "none";
@@ -444,7 +503,7 @@ _LIVE_TEMPLATE = r"""
   selZone.onchange = () => { curZone = selZone.value; applyFormats(); };
 
   loadAlerts(); drawAlerts();
-  window.__test = {emaArr, smaArr, handle, getCandles: () => candles, addAlert, getAlerts: () => alerts, setSym: s => { curSym = s; restart(); }, getQueueState: () => ({queue: queue.length, awaiting: awaiting && awaiting.kind})};   // used by automated tests only
+  window.__test = {checkWatchdog, getSymbols: () => Object.keys(SYMBOLS), emaArr, smaArr, handle, getCandles: () => candles, addAlert, getAlerts: () => alerts, setSym: s => { curSym = s; restart(); }, getQueueState: () => ({queue: queue.length, awaiting: awaiting && awaiting.kind})};   // used by automated tests only
   connect();
 })();
 </script>

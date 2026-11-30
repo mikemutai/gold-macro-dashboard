@@ -42,6 +42,23 @@ def main():
     check("Dollar index (built from forex)",
           lambda: f"last {datahub.dxy_from_closes({c: f['close'] for c, f in frames.items()}).iloc[-1]:.2f}")
 
+    print("\nDeriv live stock indices (for tick-by-tick S&P 500, Nasdaq, Dow)")
+    try:
+        symbols = datahub.deriv_symbols()
+        markets = {}
+        for item in symbols:
+            markets[item["market"]] = markets.get(item["market"], 0) + 1
+        print(f"  OK      {'symbol list':<34} {len(symbols)} symbols: " + ", ".join(f"{m} {n}" for m, n in sorted(markets.items())))
+        for label in ("us 500", "us tech 100", "wall street 30"):
+            found = [i for i in symbols if str(i["name"]).lower().startswith(label)]
+            if found:
+                print(f"  OK      {label.upper():<34} code {found[0]['code']}")
+            else:
+                print(f"  MISSING {label.upper():<34} not in Deriv's public list")
+        print("  NOTE    Deriv's 'Volatility' indices are synthetic and are NOT the VIX.")
+    except Exception as error:
+        print(f"  FAILED  {'symbol list':<34} {str(error)[:70]}")
+
     print("\nFRED (US markets and rates)")
     for series, label in [("VIXCLS", "VIX"), ("SP500", "S&P 500"), ("NASDAQ100", "Nasdaq 100"),
                           ("DGS10", "US 10-year yield"), ("DGS2", "US 2-year yield"),
