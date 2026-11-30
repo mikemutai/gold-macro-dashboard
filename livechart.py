@@ -235,7 +235,14 @@ _LIVE_TEMPLATE = r"""
     candleSeries.update(bar);
     drawIndicators(false);
   }
-  function toBar(c) { return {time: +(c.epoch !== undefined ? c.epoch : c.open_time), open: +c.open, high: +c.high, low: +c.low, close: +c.close}; }
+  // History candles carry the candle start in "epoch". Live "ohlc" updates carry the candle start in
+  // "open_time" and the time of the latest tick in "epoch", so open_time must win.
+  function barTime(c) {
+    if (c.open_time !== undefined) return +c.open_time;
+    if (c.granularity !== undefined && c.symbol !== undefined) { const g = +c.granularity; return Math.floor(+c.epoch / g) * g; }
+    return +c.epoch;
+  }
+  function toBar(c) { return {time: barTime(c), open: +c.open, high: +c.high, low: +c.low, close: +c.close}; }
   function onTickAggregate(tick) {
     // Follow the candle grid Deriv itself uses: stay in the newest candle until a full
     // timeframe has passed, then open the next one on the same grid.
@@ -457,7 +464,11 @@ _LIVE_TEMPLATE = r"""
     if (m.error) return onError(m);
     if (Array.isArray(m.active_symbols)) return onSymbols(m);
     if (Array.isArray(m.candles)) return onCandles(m);
-    if (m.msg_type === "ohlc" && m.ohlc) { if (isBasket()) basketOnOhlc(m.ohlc.symbol, m.ohlc); else pushBar(toBar(m.ohlc)); }
+    if (m.msg_type === "ohlc" && m.ohlc) {
+      if (m.ohlc.granularity !== undefined && +m.ohlc.granularity !== TFS[curTf]) return;   // left over from the previous timeframe
+      if (isBasket()) basketOnOhlc(m.ohlc.symbol, m.ohlc);
+      else if (m.ohlc.symbol === undefined || m.ohlc.symbol === SYMBOLS[curSym].code) pushBar(toBar(m.ohlc));   // ignore other symbols
+    }
     else if (m.msg_type === "tick" && m.tick) onTick(m.tick);
   }
   function connect() {
