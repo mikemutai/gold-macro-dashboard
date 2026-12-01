@@ -39,15 +39,16 @@ _LIVE_TEMPLATE = r"""
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
                font-family: "Exo 2", -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 14px; }
-  #toolbar, #chips, #alertbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  #toolbar, #chips, #alertbar, #tradebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
                background: linear-gradient(150deg, rgba(16,24,40,.92), rgba(7,11,20,.92));
                border: 1px solid rgba(124,230,252,.2); border-radius: 12px;
                padding: 9px 14px; margin-bottom: 8px; box-shadow: inset 0 0 24px rgba(124,230,252,.03); }
-  select, input[type=number] { font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--edge);
+  select, input[type=number], input[type=text] { font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--edge);
                border-radius: 8px; background: #050912; color: var(--text); outline: none; }
   select:hover, input:hover { border-color: rgba(124,230,252,.6); }
   select:focus, input:focus { border-color: var(--cyan); box-shadow: 0 0 12px rgba(124,230,252,.3); }
   input[type=number] { width: 120px; }
+  input[type=text] { width: 150px; }
   input::placeholder { color: #6B7C86; }
   button { font: inherit; font-size: 14px; font-weight: 600; padding: 6px 14px; border: 1px solid var(--edge);
            border-radius: 999px; background: #050912; color: var(--text); cursor: pointer; }
@@ -68,12 +69,31 @@ _LIVE_TEMPLATE = r"""
   .lbl { font-family: Orbitron, "Exo 2", sans-serif; font-size: 11px; font-weight: 700; color: var(--cyan); text-transform: uppercase; letter-spacing: .16em; text-shadow: 0 0 10px rgba(124,230,252,.5); }
   .chip:hover { border-color: var(--cyan); box-shadow: 0 0 12px rgba(124,230,252,.25); }
   .alert-chip { background: #2A1F08; border-color: #FFB020; color: #FFB020; }
+  button.sell.active { background: var(--mag); border-color: var(--mag); color: #020306; box-shadow: 0 0 20px rgba(252,54,190,.6); }
+  button.buy { color: var(--cyan); } button.sell { color: var(--mag); }
+  button.buy.active { color: #020306; }
+  #tradecount { font-size: 12px; color: var(--muted); font-family: "JetBrains Mono", monospace; }
+  #bubbles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 6; }
+  .bub { position: absolute; pointer-events: auto; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; font-weight: 700;
+         padding: 4px 9px; border-radius: 999px; white-space: nowrap; background: rgba(10,15,26,.94); animation: pop .25s ease both; cursor: default; }
+  .bub i { font-style: normal; font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .bub .x { display: none; margin-left: 8px; cursor: pointer; opacity: .8; }
+  .bub:hover .x { display: inline; } .bub:hover { z-index: 3; }
+  .bub.buy { color: var(--cyan); border: 1px solid var(--cyan); box-shadow: 0 0 14px rgba(124,230,252,.45); transform: translate(-50%, 0); }
+  .bub.sell { color: var(--mag); border: 1px solid var(--mag); box-shadow: 0 0 14px rgba(252,54,190,.45); transform: translate(-50%, -100%); }
+  .bub::before { content: ""; position: absolute; left: 50%; width: 9px; height: 9px; border-radius: 50%; transform: translateX(-50%); }
+  .bub.buy::before { top: -14px; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  .bub.sell::before { bottom: -14px; background: var(--mag); box-shadow: 0 0 10px var(--mag); }
+  .bub::after { content: ""; position: absolute; left: 50%; width: 1px; height: 10px; background: currentColor; opacity: .7; }
+  .bub.buy::after { top: -10px; } .bub.sell::after { bottom: -10px; }
+  @keyframes pop { from { opacity: 0; margin-top: 6px; } to { opacity: 1; margin-top: 0; } }
   #wrap { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid rgba(124,230,252,.3);
           box-shadow: 0 0 30px rgba(124,230,252,.10), 0 0 60px rgba(252,54,190,.06); }
   #chart { width: 100%; height: 620px; }
   @media (max-width: 700px) {
     #chart { height: 430px; }
-    #toolbar, #chips, #alertbar { padding: 8px 10px; gap: 6px 8px; }
+    #toolbar, #chips, #alertbar, #tradebar { padding: 8px 10px; gap: 6px 8px; }
+    input[type=text] { width: 110px; }
     #tfs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 2px; }
     #live { margin-left: 0; width: 100%; }
     button { padding: 6px 11px; } select { max-width: 46vw; }
@@ -98,12 +118,18 @@ _LIVE_TEMPLATE = r"""
   <input id="alertprice" type="number" step="any" placeholder="price">
   <button id="addalert">+ Add alert</button><button id="pickalert">Click chart to set</button>
   <span id="alertlist"></span></div>
-<div id="wrap"><div id="banner"></div><div id="quote"></div><div id="chart"></div></div>
+<div id="tradebar"><span class="lbl">Trades</span>
+  <button id="sideBuy" class="buy active">&#9650; Buy</button><button id="sideSell" class="sell">&#9660; Sell</button>
+  <button id="markNow">Mark now</button><button id="markPick">Click chart</button>
+  <input id="tradenote" type="text" maxlength="40" placeholder="note (optional)">
+  <button id="clearTrades">Clear</button><span id="tradecount"></span></div>
+<div id="wrap"><div id="banner"></div><div id="quote"></div><div id="chart"></div><div id="bubbles"></div></div>
 <div id="log"></div>
 <div id="foot">Live prices: Deriv public feed. Chart: TradingView Lightweight Charts&trade;
   (<a href="https://www.tradingview.com/" target="_blank" rel="noopener">tradingview.com</a>).
   Alerts work while this page is open in your browser. The SELL / BUY box is a price display,
-  not an order button. Not financial advice.</div>
+  not an order button. Trade bubbles are marks you place yourself and are saved in this browser.
+  Not financial advice.</div>
 <script src="__LIB__"></script>
 <script>
 (function () {
@@ -209,6 +235,7 @@ _LIVE_TEMPLATE = r"""
   let ws = null, candles = [], useTicks = false, priceLines = [], dayRow = null, lastPx = null;
   let bars = {}, baseVals = null, tickLast = {}, tickBase = null, queue = [], awaiting = null, gotData = false, lastReply = "";
   let lastTickAt = 0, lastInfoAt = 0, reopenTimer = null, symbolsLoaded = false;
+  let levelsDay = null, levelsRefreshing = 0;
 
   function isBasket() { return !!SYMBOLS[curSym].basket; }
   function drawIndicators(full) {
@@ -345,7 +372,83 @@ _LIVE_TEMPLATE = r"""
   function setPick(on) { pick = on; $("pickalert").className = on ? "active" : ""; $("pickalert").textContent = on ? "Click the chart..." : "Click chart to set"; }
   $("addalert").onclick = () => { addAlert($("alertprice").value); $("alertprice").value = ""; };
   $("pickalert").onclick = () => { unlockSound(); setPick(!pick); };
-  chart.subscribeClick(p => { if (!pick || !p.point) return; const price = candleSeries.coordinateToPrice(p.point.y); if (price !== null) addAlert(price); setPick(false); });
+  chart.subscribeClick(p => {
+    if (!p.point) return;
+    const price = candleSeries.coordinateToPrice(p.point.y);
+    if (pick) { if (price !== null) addAlert(price); setPick(false); }
+    else if (tradePick) {
+      const t = p.time !== undefined ? +p.time : (candles.length ? candles[candles.length - 1].time : null);
+      if (price !== null && t !== null) addTrade(side, +Number(price).toFixed(SYMBOLS[curSym].dec), t);
+      setTradePick(false);
+    }
+  });
+
+  // ---------- trade bubbles (marks you place yourself) ----------
+  let trades = {}, side = "buy", tradePick = false, bubbleEls = {}, bubbleTimer = null, lastBid = null, lastAsk = null, lastTickEpoch = null, clearArmed = false;
+  function loadTrades() { try { trades = JSON.parse(localStorage.getItem("gold_desk_trades_v1") || "{}"); } catch (e) { trades = {}; } }
+  function saveTrades() { try { localStorage.setItem("gold_desk_trades_v1", JSON.stringify(trades)); } catch (e) {} }
+  function setSide(s) { side = s; $("sideBuy").className = "buy" + (s === "buy" ? " active" : ""); $("sideSell").className = "sell" + (s === "sell" ? " active" : ""); }
+  function setTradePick(on) { tradePick = on; $("markPick").className = on ? "active" : ""; $("markPick").textContent = on ? "Click the chart..." : "Click chart"; if (on) setPick(false); }
+  function priceForSide(s) {
+    if (s === "buy" && lastAsk !== null) return lastAsk;      // you buy at the ask
+    if (s === "sell" && lastBid !== null) return lastBid;     // you sell at the bid
+    return lastPx;
+  }
+  function addTrade(s, price, time) {
+    price = Number(price);
+    if (!isFinite(price) || price <= 0 || !time) { setStatus("No price yet. Wait for the first tick, then try again.", false); return; }
+    price = +price.toFixed(SYMBOLS[curSym].dec);
+    (trades[curSym] = trades[curSym] || []).push({id: Date.now() + Math.random(), side: s, price: price, time: Math.floor(time), note: ($("tradenote").value || "").slice(0, 40)});
+    saveTrades(); renderBubbles(); unlockSound();
+  }
+  function markNow() { addTrade(side, priceForSide(side), lastTickEpoch || Math.floor(Date.now() / 1000)); }
+  function snapTime(t) {
+    // the candle that contains time t (or the newest candle if t is later); null if t is before the first candle
+    if (!candles.length || t < candles[0].time) return null;
+    let lo = 0, hi = candles.length - 1, ans = 0;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (candles[mid].time <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+    return candles[ans].time;
+  }
+  function esc(x) { return String(x).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
+  function renderBubbles() {
+    const box = $("bubbles"); box.innerHTML = ""; bubbleEls = {};
+    const list = trades[curSym] || [];
+    list.forEach(t => {
+      const d = document.createElement("div"); d.className = "bub " + t.side;
+      d.title = (t.side === "buy" ? "BUY " : "SELL ") + fmtPrice(t.price) + " \u00b7 " + tzFormat(t.time, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false});
+      d.innerHTML = "<b>" + (t.side === "buy" ? "\u25b2 BUY" : "\u25bc SELL") + "</b> " + fmtPrice(t.price) + (t.note ? "<i>" + esc(t.note) + "</i>" : "");
+      const x = document.createElement("span"); x.className = "x"; x.textContent = "\u2715"; x.title = "remove";
+      x.onclick = () => { trades[curSym] = (trades[curSym] || []).filter(q => q.id !== t.id); saveTrades(); renderBubbles(); };
+      d.appendChild(x); box.appendChild(d); bubbleEls[t.id] = d;
+    });
+    $("tradecount").textContent = list.length ? list.length + " mark" + (list.length > 1 ? "s" : "") + " on " + curSym : "";
+    positionBubbles();
+    if (list.length && !bubbleTimer) startBubbleLoop();
+  }
+  function positionBubbles() {
+    (trades[curSym] || []).forEach(t => {
+      const d = bubbleEls[t.id]; if (!d) return;
+      const bt = snapTime(t.time);
+      const x = bt === null ? null : chart.timeScale().timeToCoordinate(bt);
+      const y = candleSeries.priceToCoordinate(t.price);
+      if (x === null || y === null || x < 0 || y < 0 || x > el.clientWidth || y > el.clientHeight) { d.style.display = "none"; return; }
+      d.style.display = "block"; d.style.left = x + "px"; d.style.top = (t.side === "buy" ? y + 16 : y - 16) + "px";
+    });
+  }
+  function startBubbleLoop() {
+    // bubbles follow the candles as you zoom, scroll or as the price scale moves
+    const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (f => setTimeout(f, 50));
+    const loop = () => { positionBubbles(); bubbleTimer = (trades[curSym] || []).length ? frame(loop) : null; };
+    bubbleTimer = frame(loop);
+  }
+  $("sideBuy").onclick = () => setSide("buy");
+  $("sideSell").onclick = () => setSide("sell");
+  $("markNow").onclick = markNow;
+  $("markPick").onclick = () => { unlockSound(); setTradePick(!tradePick); };
+  $("clearTrades").onclick = () => {
+    if (!clearArmed) { clearArmed = true; $("clearTrades").textContent = "Sure? Click again"; setTimeout(() => { clearArmed = false; $("clearTrades").textContent = "Clear"; }, 3000); return; }
+    clearArmed = false; $("clearTrades").textContent = "Clear"; trades[curSym] = []; saveTrades(); renderBubbles();
+  };
 
   // ---------- previous day levels (single symbols) ----------
   function clearLevels() { priceLines.forEach(l => candleSeries.removePriceLine(l)); priceLines = []; }
@@ -357,7 +460,9 @@ _LIVE_TEMPLATE = r"""
       priceLines.push(candleSeries.createPriceLine({price: x[0], color: x[2], lineWidth: 1, lineStyle: x[3], axisLabelVisible: true, title: x[1]}));
     });
   }
+  function utcDay() { return Math.floor(Date.now() / 86400000); }
   function setLevels(arr) {
+    levelsDay = utcDay();
     dayRow = null;
     if (arr && arr.length) {
       const todayStart = Math.floor(Date.now() / 86400000) * 86400;
@@ -408,6 +513,7 @@ _LIVE_TEMPLATE = r"""
     runQueue();
   }
   function onCandles(m) {
+    if (!awaiting && levelsRefreshing) { levelsRefreshing = 0; setLevels(m.candles); return; }   // new-day refresh of PDH / PDL / equilibrium
     const item = awaiting; if (!item) return;
     const list = (m.candles || []).map(toBar);
     if (item.kind === "main") { setHistory(list); setStatus(list.length ? "Live from Deriv" : "Deriv returned no candles", list.length > 0); }
@@ -429,7 +535,8 @@ _LIVE_TEMPLATE = r"""
     else setStatus("Error: " + msg, "err");
   }
   function scheduleReopen() { if (!reopenTimer) reopenTimer = setTimeout(() => { reopenTimer = null; restart(); }, 60000); }
-  function noteTick() {
+  function noteTick(tick) {
+    lastTickEpoch = tick && tick.epoch ? +tick.epoch : null;
     lastTickAt = Date.now();
     if (lastTickAt - lastInfoAt > 900) {
       lastInfoAt = lastTickAt;
@@ -448,10 +555,11 @@ _LIVE_TEMPLATE = r"""
     onTickAggregate({epoch: tick.epoch, quote: idx}); checkAlerts(idx);
   }
   function onTick(tick) {
-    noteTick();
+    noteTick(tick);
     if (isBasket()) { if (useTicks) basketTick(tick); else basketTickLive(tick); return; }
     if (tick.bid !== undefined && tick.ask !== undefined) {
       const q = $("quote"), s = SYMBOLS[curSym];
+      lastBid = +tick.bid; lastAsk = +tick.ask;
       q.style.display = "block";
       q.innerHTML = '<span class="sell">SELL ' + fmtPrice(tick.bid) + '</span><span class="spread">' +
         ((tick.ask - tick.bid) * s.scale).toFixed(1) + '</span><span class="buy">BUY ' + fmtPrice(tick.ask) + '</span>';
@@ -493,6 +601,16 @@ _LIVE_TEMPLATE = r"""
     ws.onerror = () => setStatus("Connection error", "err");
     ws.onclose = () => { setStatus("Disconnected. Reconnecting...", false); setTimeout(connect, 2000); };
   }
+  function checkRollover() {
+    // a new UTC day has started while the page was open: fetch the daily candles again so
+    // PDH / PDL / equilibrium move to the day that just finished (no reset of your chart)
+    if (isBasket() || levelsDay === null || utcDay() === levelsDay) return false;
+    if (awaiting || queue.length || useTicks || !ws || ws.readyState !== 1) return false;
+    if (levelsRefreshing && Date.now() - levelsRefreshing < 20000) return false;
+    levelsRefreshing = Date.now();
+    send(candlesReq(SYMBOLS[curSym].code, 86400, 3, false));
+    return true;
+  }
   function checkWatchdog(now) {
     // ticks were flowing but have stopped for 90 s while the market is open: reconnect
     if (lastTickAt && now - lastTickAt > 90000) {
@@ -500,12 +618,13 @@ _LIVE_TEMPLATE = r"""
     }
     return false;
   }
-  setInterval(() => checkWatchdog(Date.now()), 15000);
+  setInterval(() => { checkWatchdog(Date.now()); checkRollover(); }, 15000);
   function restart() {
     if (reopenTimer) { clearTimeout(reopenTimer); reopenTimer = null; }
-    lastTickAt = 0; $("tickinfo").textContent = "";
+    lastTickAt = 0; $("tickinfo").textContent = ""; levelsDay = null; levelsRefreshing = 0;
+    lastBid = null; lastAsk = null; lastTickEpoch = null; setTradePick(false);
     useTicks = false; candles = []; dayRow = null; lastPx = null; bars = {}; baseVals = null; queue = []; awaiting = null;
-    candleSeries.setData([]); IND.forEach(i => lines[i.id].setData([])); clearLevels(); drawAlerts();
+    candleSeries.setData([]); IND.forEach(i => lines[i.id].setData([])); clearLevels(); drawAlerts(); renderBubbles();
     $("quote").style.display = "none";
     if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} }
     connect();
@@ -513,8 +632,8 @@ _LIVE_TEMPLATE = r"""
   selSym.onchange = () => { curSym = selSym.value; restart(); };
   selZone.onchange = () => { curZone = selZone.value; applyFormats(); };
 
-  loadAlerts(); drawAlerts();
-  window.__test = {checkWatchdog, getSymbols: () => Object.keys(SYMBOLS), emaArr, smaArr, handle, getCandles: () => candles, addAlert, getAlerts: () => alerts, setSym: s => { curSym = s; restart(); }, getQueueState: () => ({queue: queue.length, awaiting: awaiting && awaiting.kind})};   // used by automated tests only
+  loadAlerts(); drawAlerts(); loadTrades(); renderBubbles();
+  window.__test = {addTrade, markNow, setSide, getTrades: () => trades, positionBubbles, bubbleCount: () => Object.keys(bubbleEls).length, bubbleStyles: () => Object.values(bubbleEls).map(b => b.style.display + "|" + b.style.left + "|" + b.style.top + "|" + b.className), checkRollover, getLevels: () => priceLines.map(l => l.title + " " + l.price), checkWatchdog, getSymbols: () => Object.keys(SYMBOLS), emaArr, smaArr, handle, getCandles: () => candles, addAlert, getAlerts: () => alerts, setSym: s => { curSym = s; restart(); }, getQueueState: () => ({queue: queue.length, awaiting: awaiting && awaiting.kind})};   // used by automated tests only
   connect();
 })();
 </script>
@@ -523,7 +642,7 @@ _LIVE_TEMPLATE = r"""
 
 _COMPACT_CSS = """
   #chart { height: 380px; }
-  #chips, #alertbar, #tfs { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
+  #chips, #alertbar, #tradebar, #tfs { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
   #chips .chip, #alertbar .chip { flex: none; }
   #foot { display: none; }
   #toolbar { padding: 7px 9px; }
