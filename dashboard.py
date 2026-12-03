@@ -18,6 +18,7 @@ from datetime import date, datetime, timezone
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from streamlit_oneko import add_oneko
 import streamlit.components.v1 as components
 
 import basket
@@ -34,6 +35,7 @@ except Exception:  # if the timezone database is missing, fall back to UTC
     LOCAL_TZ = timezone.utc
 
 st.set_page_config(page_title="Gold Desk", page_icon="🪙", layout="wide")
+add_oneko()
 
 STYLE = """
 <style>
