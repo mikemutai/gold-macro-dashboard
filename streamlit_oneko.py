@@ -1,27 +1,41 @@
-"""Run the bundled oneko.js cursor companion in a Streamlit app.
+"""Mount the bundled oneko.js cursor companion in a Streamlit app.
 
-Commit this file alongside oneko.js. In your Streamlit app, add:
+Keep this file and oneko.js beside the app entrypoint. The entrypoint can use:
 
     from streamlit_oneko import add_oneko
     add_oneko()
 
-Requires a Streamlit version whose st.html supports
-unsafe_allow_javascript=True. Only use this with trusted JavaScript.
+Requires Streamlit 1.52 or newer. The JavaScript is trusted project code.
 """
 
 from pathlib import Path
 
 import streamlit as st
 
+_oneko_component = None
+
 
 def add_oneko() -> None:
-    """Load oneko.js from this module's directory into the Streamlit page."""
-    script_path = Path(__file__).with_name("oneko.js")
-    if not script_path.is_file():
-        raise FileNotFoundError(
-            f"Could not find {script_path.name}. Keep oneko.js beside "
-            "streamlit_oneko.py."
+    """Mount the browser-side neko cursor component."""
+    global _oneko_component
+
+    if _oneko_component is None:
+        script_path = Path(__file__).with_name("oneko.js")
+        if not script_path.is_file():
+            raise FileNotFoundError(
+                f"Could not find {script_path.name}. Keep it beside "
+                "streamlit_oneko.py."
+            )
+
+        script = script_path.read_text(encoding="utf-8")
+        component_js = (
+            "export default function(component) {\n"
+            + script
+            + "\nreturn () => { if (window.oneko) window.oneko.stop(); };\n}"
+        )
+        _oneko_component = st.components.v2.component(
+            "oneko_cursor",
+            js=component_js,
         )
 
-    script = script_path.read_text(encoding="utf-8")
-    st.html(f"<script>\n{script}\n</script>", unsafe_allow_javascript=True)
+    _oneko_component()
