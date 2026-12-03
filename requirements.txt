@@ -4,3 +4,4 @@ streamlit
 plotly
 tzdata
 websocket-client
+streamlit>=1.52.0
