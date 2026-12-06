@@ -28,9 +28,13 @@ def add_oneko() -> None:
             )
 
         script = script_path.read_text(encoding="utf-8")
+        # oneko.js starts the cat the first time it loads. On a later mount (after Streamlit
+        # unmounted the component) the script is skipped because window.oneko already exists,
+        # so start() is called explicitly. start() does nothing if the cat is already there.
         component_js = (
             "export default function(component) {\n"
             + script
+            + "\nif (window.oneko) window.oneko.start();"
             + "\nreturn () => { if (window.oneko) window.oneko.stop(); };\n}"
         )
         _oneko_component = st.components.v2.component(
